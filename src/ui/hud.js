@@ -11,7 +11,7 @@ export class HUD {
     this.view = view;
     this.el = $('#hud');
     this.hp = $('.h-hp i'); this.name = $('.h-name'); this.status = $('.h-status');
-    this.timer = $('.h-timer b'); this.timerSub = $('.h-timer small');
+    this.timer = $('.h-timer b'); this.timerSub = $('.h-timer small'); this.net = $('.h-net');
     this.board = $('.h-board'); this.feed = $('.h-feed');
     this.boost = [...document.querySelectorAll('.h-boost i')];
     this.boost.forEach(i => (i.innerHTML = '<b></b>'));
@@ -21,7 +21,9 @@ export class HUD {
     this.tagEls = new Map();
     this.last = {};
   }
+  netLine(t) { if (t !== this.lastNet) { this.lastNet = t; this.net.textContent = t; } }
   reset(match) {
+    this.lastNet = null; if (this.net) this.net.textContent = '';
     this.match = match; this.feed.innerHTML = ''; this.tags.innerHTML = ''; this.tagEls.clear(); this.last = {};
     this.center.textContent = ''; this.msg.innerHTML = '';
   }

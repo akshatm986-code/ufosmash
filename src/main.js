@@ -11,7 +11,7 @@ import { aiControl, makeBrain } from './game/ai.js';
 import { arenaById, ARENAS } from './data/arenas.js';
 import { ROSTER, ride, LIVERIES, GLOWS } from './data/roster.js';
 import { Net, MAX_GUESTS } from './net/net.js';
-import { snapshot, applySnapshot, smooth } from './net/sync.js';
+import { snapshot, applySnapshot, smooth, predictSelf } from './net/sync.js';
 
 const RR = globalThis.RR;
 const $ = (s, r = document) => r.querySelector(s);
@@ -248,22 +248,22 @@ document.addEventListener('click', e => {
 const STEP = 1 / 60;
 let acc = 0, last = performance.now(), fpsN = 0, fpsT = 0;
 window.__fps = 0;
-function loop(now) {
-  requestAnimationFrame(loop);
-  let dt = Math.min(0.1, (now - last) / 1000); last = now;
-  fpsN++; fpsT += dt; if (fpsT >= 1) { window.__fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
+/* the simulation half of a frame (also run by the background ticker when an online host's tab is hidden) */
+function simulate(dt) {
   const M = S.match || S.attract;
-  let focus = null;
-  if (S.match) focus = S.match.player;
-  if (M && S.match && S.match.net) { // online guest: mirror the host, send our controls
+  if (!M) { acc = 0; return null; }
+  if (S.match && S.match.net) { // online guest: predict our own saucer, mirror everyone else
+    acc += dt; let n = 0;
+    while (acc >= STEP && n < 6) {
+      const cmd = input.read(); Audio.throttle = cmd.throttle || 0;
+      predictSelf(S.match, STEP, cmd);
+      S.net.sendCmd(cmd);
+      acc -= STEP; n++;
+    }
+    if (n >= 6) acc = 0;
     smooth(S.match, dt);
-    S.netT += dt;
-    if (S.netT >= 1 / 30) { S.netT = 0; const cmd = input.read(); Audio.throttle = cmd.throttle || 0; S.net.sendCmd(cmd); }
-    const ev = M.W.events; M.W.events = [];
-    view.onEvents(ev, focus, Audio); hud.onEvents(ev, focus);
-  } else if (M && !(S.match && S.paused && !S.net)) {
-    acc += dt;
-    let n = 0;
+  } else if (!(S.match && S.paused && !S.net)) {
+    acc += dt; let n = 0;
     while (acc >= STEP && n < 6) {
       let cmd = input.read();
       if (S.autoplay && S.match) cmd = aiControl(S.match.W, S.match.player, S.autoBrain, STEP);
@@ -272,14 +272,33 @@ function loop(now) {
       acc -= STEP; n++;
     }
     if (n >= 6) acc = 0;
-    const ev = M.W.events; M.W.events = [];
+  } else { acc = 0; return null; }
+  const ev = M.W.events; M.W.events = [];
+  if (S.net && S.net.role === 'host' && S.match) { // online host: stream the world ~30 times a second
+    S.netEv.push(...ev); S.netT += dt;
+    if (S.netT >= 1 / 30) { S.netT = 0; S.net.sendSnap(snapshot(S.match, S.netEv, S.net.acks)); S.netEv = []; }
+  }
+  return ev;
+}
+/* a hidden tab gets ~1 animation frame a second; an online host must keep the match running, so a worker
+   timer (not throttled like page timers) drives simulate() whenever animation frames stop arriving */
+let lastFrame = performance.now(), lastTick = performance.now();
+const ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 1000 / 60);'], { type: 'text/javascript' })));
+ticker.onmessage = () => {
+  const now = performance.now(), dt = Math.min(0.1, (now - lastTick) / 1000); lastTick = now;
+  if (S.net && S.net.role === 'host' && S.match && now - lastFrame > 120) simulate(dt);
+};
+
+function loop(now) {
+  requestAnimationFrame(loop);
+  let dt = Math.min(0.1, (now - last) / 1000); last = now; lastFrame = performance.now(); lastTick = lastFrame;
+  fpsN++; fpsT += dt; if (fpsT >= 1) { window.__fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
+  const focus = S.match ? S.match.player : null;
+  const ev = simulate(dt);
+  if (ev) {
     view.onEvents(ev, focus, S.match ? Audio : { at() {}, play() {} });
     if (S.match) hud.onEvents(ev, focus);
-    if (S.net && S.net.role === 'host' && S.match) { // online host: stream the world ~30 times a second
-      S.netEv.push(...ev); S.netT += dt;
-      if (S.netT >= 1 / 30) { S.netT = 0; S.net.sendSnap(snapshot(S.match, S.netEv)); S.netEv = []; }
-    }
-  } else acc = 0;
+  }
   if (S.screen === 'garage') view.spinShowcase(dt);
   const C = view.camera;
   Audio.listener.x = C.position.x; Audio.listener.z = C.position.z; Audio.listener.yaw = view.cam.yaw;
@@ -287,13 +306,14 @@ function loop(now) {
   view.frame(dt, focus, { mode: S.screen === 'garage' ? 'showcase' : S.match ? 'chase' : 'attract' });
   if (S.match) {
     hud.update(S.match, focus);
+    if (S.net) hud.netLine(S.net.role === 'host' ? 'HOST · ' + S.net.guests.length + (S.net.guests.length === 1 ? ' FRIEND' : ' FRIENDS') : 'PING ' + Math.round(S.match.rtt || 0) + ' MS');
     Audio.update(dt, S.match, focus, false);
     if (S.match.state === 'over' && !S.resultsShown) { S.resultsShown = true; setTimeout(results, 1600); hud.bigText('TIME!'); }
   } else Audio.update(dt, null, null, true);
 }
 
 /* test hooks (tools/playtest.js) */
-window.__ufo = { S, view, profile, play, garage, toMenu, settings, results, Q, online, hostRoom, joinRoom, startHosted };
+window.__ufo = { S, view, profile, input, play, garage, toMenu, settings, results, Q, online, hostRoom, joinRoom, startHosted };
 
 setLoad(1);
 await new Promise(r => setTimeout(r, 150));

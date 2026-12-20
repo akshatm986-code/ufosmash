@@ -14,7 +14,7 @@ export const MAX_GUESTS = 3;
 export const newCode = () => Array.from({ length: 5 }, () => ALPHA[Math.floor(Math.random() * ALPHA.length)]).join('');
 
 export class Net {
-  constructor() { this.role = null; this.peer = null; this.conns = new Map(); this.guests = []; this.cmds = {}; this.on = {}; this.code = ''; }
+  constructor() { this.role = null; this.peer = null; this.conns = new Map(); this.guests = []; this.cmds = {}; this.acks = {}; this.on = {}; this.code = ''; }
   emit(type, data) { const f = this.on[type]; if (f) f(data); }
   get Peer() { const P = globalThis.peerjs && globalThis.peerjs.Peer; if (!P) throw new Error('PeerJS failed to load'); return P; }
 
@@ -42,7 +42,7 @@ export class Net {
       this.conns.set(conn.peer, { conn, g }); this.guests.push(g);
       this.sendLobby(); this.emit('lobby', this.pilots());
     } else if (m.t === 'cmd') {
-      const c = this.conns.get(conn.peer); if (c) this.cmds[c.g.id] = m.c || {};
+      const c = this.conns.get(conn.peer); if (c) { this.cmds[c.g.id] = m.c || {}; this.acks[c.g.id] = m.ts; }
     }
   }
   dropGuest(conn) {
@@ -77,7 +77,7 @@ export class Net {
     });
     peer.on('error', e => { clearTimeout(fail); this.emit('error', e.type === 'peer-unavailable' ? 'Room ' + this.code + ' not found. Check the code.' : 'Connection error: ' + e.type); });
   }
-  sendCmd(c) { if (this.conn && this.conn.open) this.conn.send({ t: 'cmd', c }); }
+  sendCmd(c) { if (this.conn && this.conn.open) this.conn.send({ t: 'cmd', c: { throttle: c.throttle, turn: c.turn, fire: c.fire, boost: c.boost }, ts: Math.round(performance.now()) }); }
 
   close() {
     try { if (this.role === 'host') this.broadcast({ t: 'bye' }); } catch (e) { /* closing anyway */ }

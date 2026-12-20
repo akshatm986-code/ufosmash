@@ -31,10 +31,10 @@ function dec(v, W) {
   return o;
 }
 
-export function snapshot(M, events) {
+export function snapshot(M, events, acks = {}) {
   const W = M.W;
   return {
-    t: 'snap', st: M.state, cd: r3(M.countdown), tl: r3(M.timeLeft), time: r3(W.time),
+    t: 'snap', ack: acks, st: M.state, cd: r3(M.countdown), tl: r3(M.timeLeft), time: r3(W.time),
     u: W.ufos.map(u => { const o = { id: u.id }; for (const k of UF) o[k] = typeof u[k] === 'number' ? r3(u[k]) : u[k]; return o; }),
     sh: W.shots.map(s => enc(s)),
     mi: W.mines.map(m => enc(m)),
@@ -48,9 +48,12 @@ export function snapshot(M, events) {
 export function applySnapshot(M, s) {
   const W = M.W;
   M.state = s.st; M.countdown = s.cd; M.timeLeft = s.tl; W.time = s.time;
+  const me = M.player, now = performance.now();
+  if (s.ack && s.ack[me.id]) { const rtt = Math.max(0, now - s.ack[me.id]); M.rtt = M.rtt ? M.rtt * 0.85 + rtt * 0.15 : rtt; }
   for (const o of s.u) {
     const u = W.byId(o.id); if (!u) continue;
     const wasDead = u.dead;
+    if (u === me) { reconcile(M, u, o, wasDead); continue; }
     for (const k of UF) if (!MOVE.has(k)) u[k] = o[k];
     u.net = { x: o.x, y: o.y, z: o.z, yaw: o.yaw, at: performance.now() };
     if (u.net0 === undefined || wasDead !== o.dead || Math.hypot(u.x - o.x, u.z - o.z) > 10) { u.x = o.x; u.y = o.y; u.z = o.z; u.yaw = o.yaw; }
@@ -63,10 +66,39 @@ export function applySnapshot(M, s) {
   for (const e of s.ev) W.events.push(dec(e, W));
 }
 
+/* our own saucer: the guest flies it locally right away (predictSelf); each snapshot says where the host
+   had it one round trip ago, so we compare against that moved forward by its velocity and fold the
+   difference in over a few frames (snap only after a respawn or a big knock) */
+const OWN_KEEP = new Set(['x', 'y', 'z', 'yaw', 'vx', 'vy', 'vz', 'turnV', 'throttleV', 'air']);
+function reconcile(M, u, o, wasDead) {
+  for (const k of UF) if (!OWN_KEEP.has(k)) u[k] = o[k];
+  const lead = Math.min(0.35, (M.rtt || 80) / 1000);
+  const tx = o.x + o.vx * lead, tz = o.z + o.vz * lead;
+  if (wasDead !== o.dead || o.dead || u.net0 === undefined || Math.hypot(u.x - tx, u.z - tz) > 7) {
+    Object.assign(u, { x: o.x, y: o.y, z: o.z, yaw: o.yaw, vx: o.vx, vz: o.vz, vy: o.vy, air: o.air }); u.corr = null;
+  } else {
+    u.corr = { x: tx - u.x, z: tz - u.z, y: o.y - u.y };
+    u.vx += (o.vx - u.vx) * 0.25; u.vz += (o.vz - u.vz) * 0.25;  // knockback from the host arrives through here
+    let d = o.yaw - u.yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); if (Math.abs(d) > 0.7) u.yaw += d * 0.5;
+  }
+  u.net0 = true;
+}
+/* guest, fixed step: move our own saucer with our own controls (no firing: shots are the host's) */
+export function predictSelf(M, dt, cmd) {
+  const W = M.W, u = M.player;
+  if (!u || u.dead || M.state !== 'live') return;
+  const n0 = W.events.length, burn = u.burnT, hp = u.hp;
+  u.burnT = 0;
+  W.stepUfo(u, dt, { throttle: cmd.throttle, turn: cmd.turn, boost: cmd.boost });
+  u.burnT = burn; u.hp = hp; u.dead = false;
+  W.events.length = n0; // the host reports the real events
+}
+
 /* guest, every frame: glide toward the latest host state, extrapolated by velocity */
 export function smooth(M, dt) {
   const W = M.W, k = 1 - Math.exp(-dt * 16), now = performance.now();
   for (const u of W.ufos) {
+    if (u === M.player) { const c = u.corr; if (c && !u.dead) { const f = Math.min(1, dt * 8); u.x += c.x * f; u.z += c.z * f; u.y += c.y * f; c.x -= c.x * f; c.z -= c.z * f; c.y -= c.y * f; } continue; }
     const n = u.net; if (!n || u.dead) continue;
     const age = Math.min(0.15, (now - n.at) / 1000);
     const tx = n.x + u.vx * age, tz = n.z + u.vz * age, ty = n.y + (u.air ? u.vy * age : 0);
