@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#161a24">
+<title>UFO SMASH.io</title>
+<link rel="stylesheet" href="css/theme.css">
+<link rel="stylesheet" href="css/ufosmash.css">
+<!-- Road Fury / Cosmic Detour systems (synced by tools/sync-reuse.js, classic scripts on window.RR) -->
+<script src="reuse/util.js"></script>
+<script src="reuse/registry.js"></script>
+<script src="reuse/weapons.js"></script>
+<script src="reuse/rides_ufo.js"></script>
+<script src="reuse/ufo_geo.js"></script>
+<script src="reuse/capsule_art.js"></script>
+<script src="reuse/audio.js" defer></script>
+<script src="reuse/sound.js" defer></script>
+<script src="vendor/peerjs/peerjs.min.js" defer></script>
+<script type="importmap">{ "imports": { "three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="vignette"></div>
+
+<!-- LOADING -->
+<div id="loading" class="screen on">
+  <div class="logo center"><span class="lg-ufo">UFO</span><span class="lg-smash">SMASH<i>.io</i></span></div>
+  <div class="load-bar"><i></i></div><p class="load-t">Powering up the arena</p>
+</div>
+
+<!-- MAIN MENU -->
+<div id="menu" class="screen">
+  <div class="logo"><span class="lg-ufo">UFO</span><span class="lg-smash">SMASH<i>.io</i></span><span class="lg-tag">Arena saucer combat</span></div>
+  <nav class="menu-col">
+    <button class="btn primary hero" data-act="play"><span>PLAY</span><small>Quick match</small></button>
+    <button class="btn" data-act="online">PLAY ONLINE <small class="btn-note">with friends</small></button>
+    <button class="btn" data-act="garage">GARAGE</button>
+    <button class="btn" data-act="settings">SETTINGS</button>
+  </nav>
+  <aside class="loadout">
+    <div class="panel menu-map">
+      <span class="lbl">ARENA <small class="mm-num"></small></span>
+      <div class="mm-row"><button class="icon-btn mm-prev" aria-label="previous arena">&#x2039;</button><div class="mm-mid"><b class="mm-name"></b><small class="mm-sub"></small></div><button class="icon-btn mm-next" aria-label="next arena">&#x203A;</button></div>
+    </div>
+    <div class="panel menu-ride" data-act="garage">
+      <span class="lbl">SAUCER <small>change ›</small></span>
+      <b class="mr-name"></b><small class="mr-role"></small>
+    </div>
+  </aside>
+  <div class="menu-foot">
+    <span><kbd>A</kbd><kbd>D</kbd> Steer</span><span><kbd>S</kbd> Brake</span><span><kbd>Space</kbd> Fire</span><span><kbd>Shift</kbd> Boost</span><span><kbd>Esc</kbd> Pause</span><span class="dim">Auto-drive on · touch &amp; gamepad supported</span>
+  </div>
+</div>
+
+<!-- ONLINE: host a room or join one -->
+<div id="online" class="screen">
+  <div class="panel sheet o-card">
+    <h2>PLAY ONLINE</h2>
+    <div class="o-choose">
+      <h4>HOST A ROOM</h4>
+      <p class="o-help">Create a room and send the link to up to 3 friends. Bots fill the empty seats. Your browser runs the match, so keep this tab open and in front.</p>
+      <button class="btn primary" data-act="host">Create room</button>
+      <h4>JOIN A ROOM</h4>
+      <div class="o-join"><input class="o-code" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false"><button class="btn primary" data-act="join">Join</button></div>
+    </div>
+    <div class="o-lobby" hidden>
+      <span class="lbl">ROOM CODE</span>
+      <div class="o-roomcode">·····</div>
+      <div class="o-link"><input readonly class="o-url"><button class="btn small" data-act="copy">Copy link</button></div>
+      <h4>PILOTS</h4>
+      <ul class="o-list"></ul>
+    </div>
+    <p class="o-status"></p>
+    <div class="sheet-btns"><button class="btn" data-act="leave">Back</button><button class="btn primary o-start" data-act="start" hidden>Start match</button></div>
+  </div>
+</div>
+
+<!-- GARAGE -->
+<div id="garage" class="screen">
+  <header class="top-bar"><button class="btn small" data-act="back">&#x2039; Back</button><h2>GARAGE</h2></header>
+  <div class="g-arrows"><button class="icon-btn big g-prev" aria-label="previous saucer">&#x2039;</button><button class="icon-btn big g-next" aria-label="next saucer">&#x203A;</button></div>
+  <section class="panel g-info">
+    <div class="g-num"></div><div class="g-name"></div><div class="g-role"></div>
+    <p class="g-desc"></p>
+    <div class="g-stats"></div>
+  </section>
+  <section class="panel g-custom">
+    <h4>PAINT</h4><div class="g-liv"></div>
+    <h4>REACTOR GLOW</h4><div class="g-glow"></div>
+    <h4>CALLSIGN</h4><input class="g-callsign" maxlength="10" spellcheck="false">
+  </section>
+  <button class="btn primary hero g-go" data-act="play"><span>PLAY</span></button>
+</div>
+
+<!-- SETTINGS -->
+<div id="settings" class="screen">
+  <div class="panel sheet s-card">
+    <h2>SETTINGS</h2>
+    <h4>MATCH</h4>
+    <div class="s-row"><span>Opponents</span><div class="seg" data-opt="bots"><button data-v="3">3</button><button data-v="5">5</button><button data-v="7">7</button></div></div>
+    <div class="s-row"><span>Bot skill</span><div class="seg" data-opt="skill"><button data-v="0.35">Rookie</button><button data-v="0.6">Veteran</button><button data-v="0.85">Brutal</button></div></div>
+    <div class="s-row"><span>Match time</span><div class="seg" data-opt="duration"><button data-v="120">2:00</button><button data-v="180">3:00</button><button data-v="300">5:00</button></div></div>
+    <h4>CONTROLS &amp; DISPLAY</h4>
+    <div class="s-row"><span>Driving</span><div class="seg" data-opt="autoDrive"><button data-v="1">Auto-drive</button><button data-v="0">Manual (W)</button></div></div>
+    <div class="s-row"><span>Graphics</span><div class="seg" data-opt="quality"><button data-v="auto">Auto</button><button data-v="low">Fast</button><button data-v="high">High</button></div></div>
+    <h4>SOUND</h4>
+    <div data-snd></div>
+    <div class="sheet-btns"><button class="btn primary" data-act="back">Done</button></div>
+  </div>
+</div>
+
+<!-- HUD -->
+<div id="hud" class="screen">
+  <div class="h-me"><b class="h-name"></b><div class="h-hp"><i></i><em></em></div><div class="h-status"></div></div>
+  <div class="h-timer"><b>3:00</b><small></small></div>
+  <ol class="h-board"></ol>
+  <div class="h-feed"></div>
+  <div class="h-boost"><span>BOOST</span><div><i></i><i></i><i></i></div></div>
+  <div class="h-weapon"><div class="hw-icon"><canvas width="64" height="83"></canvas></div><div><b class="hw-name">CANNON</b><span class="hw-pips"></span></div></div>
+  <div class="h-center"></div>
+  <div class="h-msg"></div>
+  <div class="h-hit"></div>
+  <div class="h-tags"></div>
+  <button class="h-pause icon-btn" data-act="pause" aria-label="pause">II</button>
+  <div id="touch">
+    <div class="stick-zone"></div>
+    <div class="stick-base"><div class="stick-knob"></div></div>
+    <button class="tb tb-boost">BOOST</button>
+    <button class="tb tb-fire">FIRE</button>
+  </div>
+</div>
+
+<!-- PAUSE -->
+<div id="pause" class="screen">
+  <div class="panel sheet p-card"><h2>PAUSED</h2><div data-snd></div>
+    <div class="sheet-btns"><button class="btn danger" data-act="quit">Quit match</button><button class="btn primary" data-act="resume">Resume</button></div></div>
+</div>
+
+<!-- RESULTS -->
+<div id="results" class="screen">
+  <div class="panel sheet r-card">
+    <div class="r-place"></div>
+    <table class="r-table"><thead><tr><th>#</th><th>Pilot</th><th>Saucer</th><th>KO</th><th>Down</th><th>Dmg</th></tr></thead><tbody></tbody></table>
+    <div class="sheet-btns"><button class="btn" data-act="menu">Menu</button><button class="btn" data-act="garage">Garage</button><button class="btn primary r-again" data-act="play">Rematch</button></div>
+    <p class="o-status r-wait"></p>
+  </div>
+</div>
+
+<div id="err"></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
